@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-spectre-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "fb34518e0bda6e9c4285e04b692db59ef0bc204a",
+  "inspected_cmake_blob": "4a2ce36daade05479bb473726c1ef6ee1e74bcd0",
+  "mode": "native-audit",
+  "profile": "skell-spectre-vst",
+  "target": "SkellSpectreUIRenderer",
+  "option": "SKELL_BUILD_UI_RENDERER",
+  "juce_tag": "8.0.12",
+  "verification": "preflight-only; native exact-revision checks required"
+}
