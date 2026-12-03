@@ -77,6 +77,52 @@ class ReleasePackagingTests(unittest.TestCase):
             self.assertNotIn(",}", normalized)
             self.assertEqual(len(original_hash), 64)
 
+    def test_package_refuses_ambiguous_or_non_finite_metadata_before_staging(self):
+        cases = {
+            "duplicate root": lambda text: text.replace("{", '{"Name":"Other",', 1),
+            "duplicate nested": lambda text: text.replace('"Vendor":', '"Vendor":"Other","Vendor":', 1),
+            "non-finite literal": lambda text: text.replace("{", '{"Optional":NaN,', 1),
+            "overflowing number": lambda text: text.replace("{", '{"Optional":1e400,', 1),
+        }
+        for name, change in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                build_root = fixture(root)
+                path = next(build_root.rglob("moduleinfo.json"))
+                path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8")
+                output = root / "out"
+                with self.assertRaisesRegex(PackageError, "moduleinfo.json"):
+                    package_preview(build_root, output, root, "abc", "test", "1")
+                self.assertFalse(output.exists())
+
+    def test_package_rejects_non_vst3_payload_before_staging(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build_root = fixture(root)
+            bundle = next(path for path in build_root.rglob("*.vst3") if path.is_dir())
+            (bundle / "Contents" / "unexpected.EXE").write_bytes(b"not a plugin")
+            output = root / "out"
+            with self.assertRaisesRegex(PackageError, "non-VST3 payload"):
+                package_preview(build_root, output, root, "abc", "test", "1")
+            self.assertFalse(output.exists())
+
+    def test_package_refuses_linked_bundle_resource_before_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build_root = fixture(root)
+            info = next(build_root.rglob("moduleinfo.json"))
+            external = root / "external.txt"
+            external.write_text("external resource", encoding="utf-8")
+            try:
+                (info.parent / "external.txt").symlink_to(external)
+            except (OSError, NotImplementedError):
+                self.skipTest("symbolic link creation not permitted by this runner")
+            output = root / "out"
+            with self.assertRaisesRegex(PackageError, "linked/reparse"):
+                package_preview(build_root, output, root, "abc", "test", "1")
+            self.assertFalse(output.exists())
+            self.assertEqual(external.read_text(encoding="utf-8"), "external resource")
+
     def test_metadata_accepts_preview_but_flags_empty_contact(self):
         self.assertEqual(validate_metadata(metadata(), "1.8.3"), [])
         errors = validate_metadata(metadata(), "1.8.3", require_commercial_metadata=True)
