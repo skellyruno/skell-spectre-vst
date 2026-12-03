@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import stat
 import struct
 import sys
 from datetime import datetime, timezone
@@ -69,14 +71,35 @@ def strip_json_trailing_commas(source: str) -> str:
     return "".join(output)
 
 
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate object key {key!r}")
+        result[key] = value
+    return result
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant {value}")
+
+
+def parse_finite_float(value: str) -> float:
+    converted = float(value)
+    if not math.isfinite(converted):
+        raise ValueError("non-finite JSON number")
+    return converted
+
+
 def load_moduleinfo(path: Path) -> tuple[dict[str, Any], str, str]:
     original_bytes = path.read_bytes()
     original_hash = hashlib.sha256(original_bytes).hexdigest()
     try:
         original_text = original_bytes.decode("utf-8-sig")
         normalized_text = strip_json_trailing_commas(original_text)
-        data = json.loads(normalized_text)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        data = json.loads(normalized_text, object_pairs_hook=reject_duplicate_keys,
+                          parse_constant=reject_json_constant, parse_float=parse_finite_float)
+    except ValueError as error:
         raise PackageError(f"moduleinfo.json is not valid UTF-8 JSON after JUCE comma normalization: {error}") from error
     if not isinstance(data, dict):
         raise PackageError("moduleinfo.json root must be an object")
@@ -191,6 +214,37 @@ def find_bundle(build_root: Path) -> Path:
     return bundles[0]
 
 
+FORBIDDEN_PAYLOAD_SUFFIXES = {".exe", ".zip", ".component", ".app"}
+
+
+def payload_mode(path: Path) -> int:
+    info = path.lstat()
+    attributes = getattr(info, "st_file_attributes", 0)
+    if stat.S_ISLNK(info.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PackageError(f"linked/reparse path in VST3 build output: {path}")
+    return info.st_mode
+
+
+def validate_bundle_payload(bundle: Path, build_root: Path) -> None:
+    for directory in (bundle, *bundle.parents):
+        payload_mode(directory)
+        if directory == build_root:
+            break
+    pending = [bundle]
+    while pending:
+        for path in pending.pop().iterdir():
+            mode = payload_mode(path)
+            suffix = path.suffix.lower()
+            if suffix in FORBIDDEN_PAYLOAD_SUFFIXES:
+                raise PackageError(f"non-VST3 payload found in preview package: {path}")
+            if stat.S_ISDIR(mode):
+                if suffix == ".vst3":
+                    raise PackageError(f"nested VST3 bundle found in preview package: {path}")
+                pending.append(path)
+            elif not stat.S_ISREG(mode):
+                raise PackageError(f"non-regular file in VST3 bundle: {path}")
+
+
 def file_manifest(root: Path) -> list[dict[str, Any]]:
     entries = []
     for path in sorted(item for item in root.rglob("*") if item.is_file()):
@@ -208,6 +262,7 @@ def package_preview(
     ci_checkout_commit: str = "local-unpinned",
 ) -> dict[str, Any]:
     bundle = find_bundle(build_root)
+    validate_bundle_payload(bundle, build_root)
     source_moduleinfo = bundle / MODULEINFO_RELATIVE
     source_binary = bundle / BINARY_RELATIVE
     if not source_moduleinfo.is_file():
@@ -228,7 +283,7 @@ def package_preview(
     staged_bundle = output_dir / BUNDLE_NAME
     shutil.copytree(bundle, staged_bundle)
     staged_moduleinfo = staged_bundle / MODULEINFO_RELATIVE
-    staged_moduleinfo.write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    staged_moduleinfo.write_text(json.dumps(metadata, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     staged_binary = staged_bundle / BINARY_RELATIVE
     binary_hash = sha256_file(staged_binary)
     normalized_metadata_hash = sha256_file(staged_moduleinfo)
@@ -300,7 +355,7 @@ def package_preview(
         raise PackageError("staged package must contain exactly one VST3 bundle")
     forbidden = [
         path for path in output_dir.rglob("*")
-        if path.is_file() and path.suffix.lower() in {".exe", ".zip", ".component", ".app"}
+        if path.is_file() and path.suffix.lower() in FORBIDDEN_PAYLOAD_SUFFIXES
     ]
     if forbidden:
         raise PackageError("non-VST3 payload found in preview package: " + ", ".join(str(path) for path in forbidden))

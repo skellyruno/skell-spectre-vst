@@ -107,6 +107,7 @@ jobs:
         run: |
           pwsh -NoProfile -File tests/test_installer.ps1 -InstallerPath release-stage/Install-SKELL-SPECTRE-Preview.ps1 -PackageRoot release-stage
       - name: Upload verified Windows VST3 preview
+        if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@v4
         with:
           name: SKELL-SPECTRE-Windows-VST3

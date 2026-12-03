@@ -2,6 +2,8 @@
 
 This is a private preview, not a commercial release. Keep the package private. Do not resell, redistribute, or use it commercially.
 
+A successful Windows CI check is not a download: preview artifacts are only uploaded from private repositories. The staging tool normalizes JUCE trailing commas without rewriting the original build output, and rejects ambiguous metadata and linked or unexpected bundle contents.
+
 ## Requirements
 
 - Windows x64
